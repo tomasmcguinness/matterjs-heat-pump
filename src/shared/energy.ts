@@ -44,7 +44,7 @@ export function demModeServer(onChange: (mode: number) => void) {
     };
 }
 
-export const EnergyMeasurementServer = ElectricalEnergyMeasurementServer.with("CumulativeEnergy", "ImportedEnergy", "ExportedEnergy");
+export const EnergyMeasurementServer = ElectricalEnergyMeasurementServer.with("CumulativeEnergy", "ImportedEnergy");
 export const PowerMeasurementServer = ElectricalPowerMeasurementServer.with("AlternatingCurrent");
 export const NodePowerTopologyServer = PowerTopologyServer.with("NodeTopology");
 
@@ -92,13 +92,12 @@ export function powerValues(watts: number) {
 }
 
 /** Pushes the latest power and cumulative energy to an endpoint carrying the measurement clusters. */
-export async function updateMeasurements(endpoint: Endpoint, watts: number, importedWh: number, exportedWh = 0) {
+export async function updateMeasurements(endpoint: Endpoint, watts: number, importedWh: number) {
     await endpoint.setStateOf(PowerMeasurementServer, powerValues(watts));
     await endpoint.act(agent => {
         agent.get(EnergyMeasurementServer).setMeasurement({
             cumulativeEnergy: {
                 imported: { energy: Math.round(importedWh * 1000) },
-                exported: { energy: Math.round(exportedWh * 1000) },
             },
         });
     });
