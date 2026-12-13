@@ -28,6 +28,9 @@ socket.on("state", s => {
     $("heat").textContent = formatPower(s.heatW);
     $("steady").textContent = formatPower(s.steadyStateW);
     $("energy").textContent = `${s.energyKWh.toFixed(3)} kWh`;
+    $("adjustment").textContent = s.adjustment
+        ? `${formatPower(s.adjustment.limitW)} · ${s.adjustment.cause} · ${Math.ceil(s.adjustment.remainingS / 60)} min left`
+        : "None";
     $("message").textContent = s.message || "–";
     $("indoorLabel").textContent = `${s.indoorC.toFixed(1)}°`;
     $("outdoorLabel").textContent = `${s.outdoorC.toFixed(1)}°`;

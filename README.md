@@ -51,9 +51,10 @@ Endpoint 1 is the Heat Pump. The other endpoints are its children in the descrip
 | Endpoint | Device types | Clusters |
 |---|---|---|
 | 1 | Heat Pump (0x0309) | Identify |
-| 2 | Device Energy Management (0x050D) + Electrical Sensor (0x0510) | Device Energy Management (PowerForecastReporting), Device Energy Management Mode, Electrical Power Measurement, Electrical Energy Measurement, Power Topology |
-| 3 | Thermostat (0x0301) | Thermostat (Heating; `localTemperature` = indoor, `outdoorTemperature`, writable `occupiedHeatingSetpoint`, `systemMode` Off/Heat, `SetpointRaiseLower`), Identify |
-| 4 | Temperature Sensor (0x0302) | Temperature Measurement (outdoor), Identify |
+| 2 | Device Energy Management (0x050D) + Electrical Sensor (0x0510) | Device Energy Management (PowerAdjustment, PowerForecastReporting), Device Energy Management Mode, Electrical Power Measurement, Electrical Energy Measurement, Power Topology |
+| 3 | Thermostat (0x0301) | Thermostat (Heating; `localTemperature` = indoor, `outdoorTemperature`, writable `occupiedHeatingSetpoint`, `systemMode` Off/Heat, `SetpointRaiseLower`), User Label, Identify; tag Common Location / Indoor |
+| 4 | Temperature Sensor (0x0302) | Temperature Measurement (outdoor), Identify; tag Common Location / Outdoor |
+| 5 | Power Source (0x0011) | Power Source (Wired, AC mains); tag Power Source / Grid |
 
 ## Model
 
@@ -70,12 +71,18 @@ At startup the defaults are **21 °C target and 8 °C outside**: 13 K × 200 W =
 
 The forecast is republished with reason `InternalOptimization` whenever the setpoint, outdoor temperature or mode changes, and every hour. The heat pump offers no start-time adjustment, since it has no single run to move.
 
+## Power adjustment
+
+The heat pump accepts `PowerAdjustRequest` to cap its electrical draw between 10 W (standby) and 3 kW, for 60 s to 6 h of wall-clock time. A cap below the 250 W minimum modulation keeps the compressor off. While a cap is active, `ESAState` is `PowerAdjustActive` and `PowerAdjustmentCapability.cause` gives the optimisation source. `PowerAdjustStart` and `PowerAdjustEnd` events are emitted. An adjustment ends when its duration elapses, when `CancelPowerAdjustRequest` is received, or when the user opts out.
+
+`OptOutState` follows the Device Energy Management Mode: a request whose cause (local or grid) the current mode does not allow is refused with `CONSTRAINT_ERROR`. Switching to a mode that disallows the cause of a running adjustment ends it with cause `UserOptOut`.
+
 ## UI
 
 - **Main tab:**
   - an outline drawing of the house and outdoor unit: the fan spins, heat rises from the radiator and water flows in the pipes while the compressor runs;
   - the heating on/off switch, setpoint −/+ buttons and an outside temperature slider (−15 to 20 °C);
-  - live COP, power and heat output;
+  - live COP, power and heat output, and any power limit set by an energy manager;
   - the 24-hour forecast.
 - **Settings tab:** commissioning, simulation speed and factory reset.
 

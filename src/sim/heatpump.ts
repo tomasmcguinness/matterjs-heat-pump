@@ -27,6 +27,23 @@ const MORNING_BOOST = { fromHour: 6, toHour: 8, factor: 1.4 };
 
 export type HeatPumpMode = "heat" | "off";
 
+/** Limits offered for DEM power adjustment: the compressor can be held anywhere down to standby for up to 6 h. */
+export const ADJUST_MIN_W = STANDBY_W;
+export const ADJUST_MIN_DURATION_S = 60;
+export const ADJUST_MAX_DURATION_S = 6 * 3600;
+
+export type AdjustmentCause = "local" | "grid";
+export type AdjustmentEndCause = "completed" | "cancelled" | "opt-out";
+
+/** A temporary cap on electrical power requested by an energy manager. */
+export interface PowerAdjustment {
+    limitW: number;
+    cause: AdjustmentCause;
+    startedMs: number;
+    endsMs: number;
+    startEnergyWh: number;
+}
+
 export interface HeatPumpSettings {
     setpointC: number;
     outdoorC: number;
@@ -58,6 +75,8 @@ export class HeatPump extends EventEmitter {
     heatW = 0;
     forecastId = 0;
     lastMessage = "";
+    adjustment: PowerAdjustment | null = null;
+    optimisation = { local: true, grid: true };
     #forecast: DeviceEnergyManagement.Forecast | null = null;
     #forecastHour = -1;
     #timer?: NodeJS.Timeout;
@@ -120,7 +139,45 @@ export class HeatPump extends EventEmitter {
         this.emit("change");
     }
 
+    /** Which optimisation sources the user permits (from the DEM mode). Revoking one ends an adjustment it made. */
+    setOptimisation(optimisation: { local: boolean; grid: boolean }) {
+        this.optimisation = optimisation;
+        if (this.adjustment && !optimisation[this.adjustment.cause]) {
+            this.endAdjustment("opt-out");
+        } else {
+            this.emit("change");
+        }
+    }
+
+    /** Caps electrical power for a wall-clock duration, replacing any adjustment in progress. */
+    startAdjustment(limitW: number, durationS: number, cause: AdjustmentCause) {
+        const now = Date.now();
+        this.adjustment = {
+            limitW,
+            cause,
+            startedMs: now,
+            endsMs: now + durationS * 1000,
+            startEnergyWh: this.settings.value.energyWh,
+        };
+        this.lastMessage = `Power limited to ${Math.round(limitW)} W for ${Math.round(durationS / 60)} min (${cause} optimisation)`;
+        this.emit("adjustStart", this.adjustment);
+        this.tick(0);
+    }
+
+    /** Lifts the power cap. Does nothing when no adjustment is active. */
+    endAdjustment(cause: AdjustmentEndCause) {
+        const adjustment = this.adjustment;
+        if (!adjustment) return;
+        this.adjustment = null;
+        const durationS = Math.round((Date.now() - adjustment.startedMs) / 1000);
+        const energyWh = this.settings.value.energyWh - adjustment.startEnergyWh;
+        this.lastMessage = `Power adjustment ended (${cause})`;
+        this.emit("adjustEnd", { cause, durationS, energyWh });
+        this.tick(0);
+    }
+
     factoryReset() {
+        this.endAdjustment("cancelled");
         this.settings.reset();
         this.indoorC = this.settings.value.setpointC - 0.2;
         this.forecastId = 0;
@@ -133,7 +190,12 @@ export class HeatPump extends EventEmitter {
 
     /** Advances the thermal model by one tick (simulation speed × 1 s, or the given number of seconds). */
     tick(dtS = this.settings.value.speed) {
+        if (this.adjustment && Date.now() >= this.adjustment.endsMs) {
+            this.endAdjustment("completed");
+            return;
+        }
         const { setpointC, outdoorC, mode } = this.settings.value;
+        const limitW = this.adjustment?.limitW ?? Infinity;
         const lossW = UA_W_PER_K * (this.indoorC - outdoorC);
 
         if (mode === "off") {
@@ -148,9 +210,14 @@ export class HeatPump extends EventEmitter {
             }
         }
 
+        // A cap below the minimum modulation keeps the compressor off.
+        if (limitW < MIN_ELECTRICAL_W) {
+            this.compressorOn = false;
+        }
+
         if (this.compressorOn) {
             const demandW = UA_W_PER_K * (setpointC - outdoorC) + RECOVERY_W_PER_K * (setpointC - this.indoorC);
-            this.powerW = Math.min(MAX_ELECTRICAL_W, Math.max(MIN_ELECTRICAL_W, demandW / this.cop));
+            this.powerW = Math.min(limitW, MAX_ELECTRICAL_W, Math.max(MIN_ELECTRICAL_W, demandW / this.cop));
             this.heatW = this.powerW * this.cop;
         } else {
             this.powerW = STANDBY_W;
@@ -217,6 +284,11 @@ export class HeatPump extends EventEmitter {
             energyKWh: energyWh / 1000,
             speed,
             message: this.lastMessage,
+            adjustment: this.adjustment && {
+                limitW: Math.round(this.adjustment.limitW),
+                cause: this.adjustment.cause,
+                remainingS: Math.max(0, Math.round((this.adjustment.endsMs - Date.now()) / 1000)),
+            },
             forecast: forecast && {
                 forecastId: forecast.forecastId,
                 reason: ForecastUpdateReason[forecast.forecastUpdateReason],
